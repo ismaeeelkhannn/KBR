@@ -93,6 +93,7 @@ model User {
   closedShifts        CashShift[]        @relation("ShiftCloser")
   payments            Payment[]          @relation("PaymentCreator")
   stockMovements      StockMovement[]    @relation("StockCreator")
+  stockCounts         StockCount[]       @relation("StockCountCounter")
   deliveryAssignments DeliveryDetail[]   @relation("DeliveryRider")
   recipeVersions      RecipeVersion[]    @relation("RecipeCreator")
   managedEmployees    Employee[]         @relation("EmployeeManager")
@@ -138,6 +139,7 @@ model Branch {
   orders         Order[]
   cashShifts     CashShift[]
   stockMovements StockMovement[]
+  stockCounts    StockCount[]
 }
 
 model UserBranchAccess {
@@ -546,6 +548,7 @@ model InventoryItem {
 
   recipeVersionLines RecipeVersionLine[]
   stockMovements     StockMovement[]
+  stockCountLines    StockCountLine[]
   purchaseLines      PurchaseLine[]
 }
 
@@ -796,4 +799,35 @@ model StoreStaffPin {
   updatedAt DateTime @updatedAt
 }
 
+/// Physical stock count for one branch and business day. One count per day.
+model StockCount {
+  id             String           @id @default(cuid())
+  branchId       String
+  businessDate   String           @db.VarChar(10)
+  countedById    String
+  countedAt      DateTime         @default(now())
+  note           String?
+  idempotencyKey String           @unique
+  branch         Branch           @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  countedBy      User             @relation("StockCountCounter", fields: [countedById], references: [id], onDelete: Restrict)
+  lines          StockCountLine[]
 
+  @@unique([branchId, businessDate])
+}
+
+/// One counted item in a StockCount. Expected and counted quantities are base units.
+model StockCountLine {
+  id                 String        @id @default(cuid())
+  stockCountId       String
+  inventoryItemId    String
+  expectedQty        Int
+  countedQty         Int
+  varianceQty        Int
+  unitCostPaisa      Int?
+  varianceValuePaisa Int
+  reason             String?
+  stockCount         StockCount    @relation(fields: [stockCountId], references: [id], onDelete: Restrict)
+  inventoryItem      InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Restrict)
+
+  @@unique([stockCountId, inventoryItemId])
+}
