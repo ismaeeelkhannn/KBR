@@ -1,0 +1,312 @@
+From 800f13c76466938b3dae9ec13509d1711c819564 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 26 Nov 2026 02:45:38 -0800
+Subject: [PATCH] feat(inventory): pure daily stock reconciliation logic
+
+Slice 1 of the daily stock reconciliation feature. Pure calculations only,
+no database, so each rule is tested in isolation:
+
+- expectedClosingQty: opening + received - issued - consumed - wastage.
+- variance quantity and value (integer paisa).
+- weighted-average unit cost from purchases.
+- shouldAlert: 2% or Rs 500 default, whichever is hit first.
+- theoreticalUsage: recipe x sold quantity, per item.
+
+docs/feature-stock-reconciliation.md holds the plan, defaults, slices,
+and the improvements. The migration (slice 2) needs owner approval.
+
+Co-Authored-By: Claude Haiku 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_016VZUGBhTWdzmzfwCfHtaVb
+---
+ docs/feature-stock-reconciliation.md         |  53 +++++++++
+ package.json                                 |   2 +-
+ src/modules/inventory/reconciliation.test.ts | 108 +++++++++++++++++++
+ src/modules/inventory/reconciliation.ts      |  89 +++++++++++++++
+ 4 files changed, 251 insertions(+), 1 deletion(-)
+ create mode 100644 docs/feature-stock-reconciliation.md
+ create mode 100644 src/modules/inventory/reconciliation.test.ts
+ create mode 100644 src/modules/inventory/reconciliation.ts
+
+diff --git a/docs/feature-stock-reconciliation.md b/docs/feature-stock-reconciliation.md
+new file mode 100644
+index 0000000..98e39f4
+--- /dev/null
++++ b/docs/feature-stock-reconciliation.md
+@@ -0,0 +1,53 @@
++# Feature: Daily Stock Reconciliation
++
++Status: slice 1 done (pure logic and tests). Migration and UI need owner approval.
++
++## Goal
++
++Every business day, show for each inventory item:
++
++1. Carry forward: yesterday's closing stock (own row).
++2. Received today: PURCHASE and store receipts.
++3. Issued and used: STORE_ISSUE, SALE_DEDUCTION (recipe usage), and WASTAGE, each in its own column.
++4. Expected closing = opening + received − issued − consumed − wastage.
++5. Physical count entered by staff.
++6. Variance (counted − expected), in quantity and rupees.
++7. Alert on the admin dashboard when the variance passes the limit, with full detail.
++
++## Defaults chosen (change if needed)
++
++| Decision | Default |
++|---|---|
++| When the count happens | At day close (end of business day) |
++| Alert limit | 2% of expected OR Rs 500, whichever is hit first |
++| Unit cost | Weighted average of purchases |
++| Who counts | Users with `employees.manage` (to be replaced by a dedicated permission) |
++
++## Slice plan
++
++| Slice | Content | Needs approval |
++|---|---|---|
++| 1 | Pure calculations: expected closing, variance, cost, alert rule, theoretical usage. Tests. | No (done) |
++| 2 | Migration: `StockCount` (per branch, item, day, counted qty, counted by, at) and `StockCountLine`. Append-only, unique per branch+item+day. | **Yes** |
++| 3 | Read model: daily report per item (opening, flows, expected, counted, variance, value). Uses the on-hand rule (WASTAGE excluded from balances). | No |
++| 4 | Count entry screen and API, with permission checks, idempotency key, and lock after day close. | No, after 2 |
++| 5 | Admin dashboard alert card and detail page, plus an outbox event per alert. | No |
++| 6 | Tests: integration with the database, authorization tests, concurrent count submit. | No |
++
++## Improvements added to the plan
++
++1. **Theoretical vs actual usage.** For each item, compare what the sales should have used (recipe × sold qty) with what the ledger recorded. A gap here means a recipe is wrong, or stock was taken without a sale. This answers the "sale itna, stock itna" question directly.
++2. **Blind count.** Staff enter the counted quantity without seeing expected. This avoids copying the system number.
++3. **Variance reasons.** Each alert needs a reason: spoilage, data entry error, theft suspected, unknown. Without a reason, an alert cannot be closed.
++4. **Lock after close.** Once the day is closed, counts and movements for that day cannot change. Corrections are new rows with a reason.
++5. **Weekly top-variance report.** Items that repeatedly show a loss are shown first, so the owner sees patterns and not single days.
++6. **Per-item limits.** Expensive items (for example meat) can have a stricter limit than cheap ones.
++7. **Notification through the outbox.** Alerts become outbox events, so a WhatsApp or SMS channel can be added later without changing the logic.
++8. **Export.** CSV download of the daily report for the accountant.
++9. **Idempotent count submit.** A double tap or a network retry must not create two counts.
++10. **Branch scope.** Every query filters by `branchId` and checks branch access, in line with the rest of the app.
++
++## Known limits
++
++- Wastage is subtracted from expected closing here, but the existing `WASTAGE` rows are cancel records and are excluded from on-hand. Slice 2 must make sure a real spoilage entry is stored separately from the cancel-record rows, or the two will mix.
++- Unit cost uses the average of all purchases. It does not track cost by date. A purchase price change shows up only after new purchases.
+diff --git a/package.json b/package.json
+index dc60566..49cf3a2 100644
+--- a/package.json
++++ b/package.json
+@@ -7,7 +7,7 @@
+     "build": "next build",
+     "start": "next start",
+     "lint": "eslint",
+-    "test": "tsx --test src/modules/pos/item-code.test.ts src/modules/admin/admin-users.schemas.test.ts src/modules/admin/admin-roles.schemas.test.ts src/modules/admin/admin-menu.schemas.test.ts src/modules/admin/owner-guard.test.ts src/modules/auth/login-rate-key.test.ts src/modules/inventory/on-hand.test.ts src/modules/reports/closing-date.test.ts src/modules/employees/employee-privacy.test.ts src/modules/approvals/approval.schemas.test.ts src/modules/operations/delivery-access.test.ts src/modules/reports/dashboard-metrics.test.ts",
++    "test": "tsx --test src/modules/pos/item-code.test.ts src/modules/admin/admin-users.schemas.test.ts src/modules/admin/admin-roles.schemas.test.ts src/modules/admin/admin-menu.schemas.test.ts src/modules/admin/owner-guard.test.ts src/modules/auth/login-rate-key.test.ts src/modules/inventory/on-hand.test.ts src/modules/reports/closing-date.test.ts src/modules/inventory/reconciliation.test.ts src/modules/employees/employee-privacy.test.ts src/modules/approvals/approval.schemas.test.ts src/modules/operations/delivery-access.test.ts src/modules/reports/dashboard-metrics.test.ts",
+     "db:up": "docker compose up -d",
+     "db:down": "docker compose down",
+     "db:logs": "docker compose logs -f postgres",
+diff --git a/src/modules/inventory/reconciliation.test.ts b/src/modules/inventory/reconciliation.test.ts
+new file mode 100644
+index 0000000..4da2f24
+--- /dev/null
++++ b/src/modules/inventory/reconciliation.test.ts
+@@ -0,0 +1,108 @@
++import assert from "node:assert/strict";
++import { describe, it } from "node:test";
++import {
++  DEFAULT_ALERT_LIMITS,
++  expectedClosingQty,
++  shouldAlert,
++  theoreticalUsage,
++  unitCostPaisa,
++  varianceQty,
++  varianceValuePaisa,
++} from "./reconciliation";
++
++describe("expectedClosingQty", () => {
++  it("carries yesterday's stock forward and applies today's flows", () => {
++    assert.equal(
++      expectedClosingQty({ openingQty: 20, receivedQty: 10, issuedQty: 4, consumedQty: 8, wastageQty: 1 }),
++      17,
++    );
++  });
++
++  it("is the opening stock when nothing moved", () => {
++    assert.equal(
++      expectedClosingQty({ openingQty: 5, receivedQty: 0, issuedQty: 0, consumedQty: 0, wastageQty: 0 }),
++      5,
++    );
++  });
++});
++
++describe("variance", () => {
++  it("is negative when less is counted than expected (shortage)", () => {
++    assert.equal(varianceQty(17, 15), -2);
++  });
++
++  it("is positive when more is counted than expected (overage)", () => {
++    assert.equal(varianceQty(17, 18), 1);
++  });
++});
++
++describe("unitCostPaisa", () => {
++  it("uses the weighted average across purchases", () => {
++    // 10 units for Rs 1,000 and 10 units for Rs 1,400: average Rs 120/unit = 12000 paisa
++    assert.equal(
++      unitCostPaisa([
++        { quantityBase: 10, lineTotalPaisa: 100_000 },
++        { quantityBase: 10, lineTotalPaisa: 140_000 },
++      ]),
++      12_000,
++    );
++  });
++
++  it("returns null when there were no purchases", () => {
++    assert.equal(unitCostPaisa([]), null);
++  });
++});
++
++describe("varianceValuePaisa", () => {
++  it("values a shortage in paisa", () => {
++    assert.equal(varianceValuePaisa(-2, 12_000), -24_000);
++  });
++
++  it("is zero without a cost", () => {
++    assert.equal(varianceValuePaisa(-2, null), 0);
++  });
++});
++
++describe("shouldAlert", () => {
++  it("does not alert when counted equals expected", () => {
++    assert.equal(shouldAlert(17, 0, 0), false);
++  });
++
++  it("alerts on a percentage breach even when the value is small", () => {
++    // 1 of 10 is 10%, above the 2% limit, but Rs 10 is below Rs 500
++    assert.equal(shouldAlert(10, -1, -1_000), true);
++  });
++
++  it("alerts on a value breach even when the percentage is small", () => {
++    // 5 of 1000 is 0.5%, below 2%, but Rs 600 is above Rs 500
++    assert.equal(shouldAlert(1000, -5, -60_000), true);
++  });
++
++  it("does not alert for a small change within both limits", () => {
++    // 1 of 1000 is 0.1% and Rs 120 is under Rs 500
++    assert.equal(shouldAlert(1000, -1, -12_000), false);
++  });
++
++  it("alerts when something is counted but nothing was expected", () => {
++    assert.equal(shouldAlert(0, 3, 0), true);
++  });
++
++  it("uses the default limits", () => {
++    assert.deepEqual(DEFAULT_ALERT_LIMITS, { percent: 2, paisa: 50_000 });
++  });
++});
++
++describe("theoreticalUsage", () => {
++  it("multiplies sold quantity by recipe quantity and sums per item", () => {
++    const usage = theoreticalUsage([
++      { soldQty: 3, recipe: [{ inventoryItemId: "bun", quantityBase: 1 }, { inventoryItemId: "patty", quantityBase: 1 }] },
++      { soldQty: 2, recipe: [{ inventoryItemId: "bun", quantityBase: 1 }] },
++    ]);
++    assert.equal(usage.get("bun"), 5);
++    assert.equal(usage.get("patty"), 3);
++  });
++
++  it("is empty when nothing was sold", () => {
++    assert.equal(theoreticalUsage([]).size, 0);
++  });
++});
+diff --git a/src/modules/inventory/reconciliation.ts b/src/modules/inventory/reconciliation.ts
+new file mode 100644
+index 0000000..b839fe1
+--- /dev/null
++++ b/src/modules/inventory/reconciliation.ts
+@@ -0,0 +1,89 @@
++/**
++ * Daily stock reconciliation: pure calculations.
++ *
++ * Expected closing = opening + received - issued - consumed - wastage.
++ * Variance = counted - expected. Quantities are integer base units; money is
++ * integer paisa. No database access here, so every rule is unit-tested.
++ */
++
++export type ItemDayFlows = {
++  openingQty: number;
++  receivedQty: number; // PURCHASE today
++  issuedQty: number; // STORE_ISSUE out today (store -> kitchen)
++  consumedQty: number; // SALE_DEDUCTION today (recipe usage)
++  wastageQty: number; // spoilage/loss recorded today
++};
++
++export type AlertLimits = {
++  /** Alert when |variance| is at least this percent of expected. */
++  percent: number;
++  /** Alert when |variance value| is at least this many paisa. */
++  paisa: number;
++};
++
++export const DEFAULT_ALERT_LIMITS: AlertLimits = { percent: 2, paisa: 50_000 };
++
++export function expectedClosingQty(flows: ItemDayFlows): number {
++  return (
++    flows.openingQty +
++    flows.receivedQty -
++    flows.issuedQty -
++    flows.consumedQty -
++    flows.wastageQty
++  );
++}
++
++export function varianceQty(expected: number, counted: number): number {
++  return counted - expected;
++}
++
++/** Weighted-average cost per base unit, in paisa (integer). Null when no purchases. */
++export function unitCostPaisa(
++  purchases: ReadonlyArray<{ quantityBase: number; lineTotalPaisa: number }>,
++): number | null {
++  const qty = purchases.reduce((s, p) => s + p.quantityBase, 0);
++  const total = purchases.reduce((s, p) => s + p.lineTotalPaisa, 0);
++  if (qty <= 0) return null;
++  return Math.round(total / qty);
++}
++
++export function varianceValuePaisa(varianceQtyValue: number, costPaisa: number | null): number {
++  if (costPaisa === null) return 0;
++  return Math.round(varianceQtyValue * costPaisa);
++}
++
++export function shouldAlert(
++  expected: number,
++  varianceQtyValue: number,
++  valuePaisa: number,
++  limits: AlertLimits = DEFAULT_ALERT_LIMITS,
++): boolean {
++  if (varianceQtyValue === 0) return false;
++  const pct =
++    expected > 0
++      ? (Math.abs(varianceQtyValue) / expected) * 100
++      : 100; // nothing expected, but something counted: always worth a look
++  return pct >= limits.percent || Math.abs(valuePaisa) >= limits.paisa;
++}
++
++/**
++ * Theoretical usage from sales: sold quantity x recipe quantity per item.
++ * This is "what should have been used" for comparison with the physical count.
++ */
++export function theoreticalUsage(
++  sales: ReadonlyArray<{
++    soldQty: number;
++    recipe: ReadonlyArray<{ inventoryItemId: string; quantityBase: number }>;
++  }>,
++): Map<string, number> {
++  const usage = new Map<string, number>();
++  for (const sale of sales) {
++    for (const line of sale.recipe) {
++      usage.set(
++        line.inventoryItemId,
++        (usage.get(line.inventoryItemId) ?? 0) + sale.soldQty * line.quantityBase,
++      );
++    }
++  }
++  return usage;
++}
+-- 
+2.43.0
