@@ -7,7 +7,7 @@ import { userHasPermission } from "@/modules/access-control/permissions";
 import {
   getCancellationReport,
   listCancellableOrders,
-} from "@/modules/approvals/cancellation-report.service";
+} from "@/modules/reports/cancellation-report.service";
 import {
   listPendingApprovals,
 } from "@/modules/approvals/approval.service";

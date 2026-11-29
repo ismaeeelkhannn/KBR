@@ -2,8 +2,8 @@ import type { OrderStatus } from "@prisma/client";
 import { db } from "@/lib/db";
 import { userHasPermission } from "@/modules/access-control/permissions";
 import { CANCELLABLE_STATUSES } from "@/modules/kitchen/status";
-import { CANCELLATION_REASON_LABELS } from "./approval.schemas";
-import { ApprovalError } from "./approval.service";
+import { CANCELLATION_REASON_LABELS } from "@/modules/approvals/approval.schemas";
+import { ApprovalError } from "@/modules/approvals/approval.service";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const KARACHI_OFFSET_MS = 5 * 60 * 60 * 1000;
