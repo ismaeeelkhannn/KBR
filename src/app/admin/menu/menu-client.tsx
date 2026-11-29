@@ -89,7 +89,14 @@ function suggestedCode(value: string) {
     .slice(0, 60);
 }
 
-export function MenuClient({ categories }: { categories: MenuCategory[] }) {
+export function MenuClient({
+  categories,
+  canVerifyPrice = false,
+}: {
+  categories: MenuCategory[];
+  /** OWNER only: shows the price verify action. The server enforces the same rule. */
+  canVerifyPrice?: boolean;
+}) {
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("all");
@@ -125,6 +132,8 @@ export function MenuClient({ categories }: { categories: MenuCategory[] }) {
   const [variantNotice, setVariantNotice] = useState<string | null>(null);
   const [categoryBusyId, setCategoryBusyId] = useState<string | null>(null);
   const [productBusyId, setProductBusyId] = useState<string | null>(null);
+  const [verifyBusyId, setVerifyBusyId] = useState<string | null>(null);
+  const [priceNotice, setPriceNotice] = useState<{ variantId: string; text: string } | null>(null);
 
   const products = useMemo(
     () =>
@@ -373,6 +382,24 @@ export function MenuClient({ categories }: { categories: MenuCategory[] }) {
     setVariantBusy(false);
   }
 
+  async function verifyVariantPrice(variant: MenuVariant) {
+    setVerifyBusyId(variant.id);
+    setPriceNotice(null);
+    const result = await sendJson(
+      `/api/admin/menu/variants/${encodeURIComponent(variant.id)}/verify`,
+      "POST",
+      {},
+    );
+    setPriceNotice({
+      variantId: variant.id,
+      text: result.ok
+        ? "Price verify ho gaya. Ab yeh item order ho sakta hai."
+        : (result.error ?? "Verify nahi hua"),
+    });
+    if (result.ok) router.refresh();
+    setVerifyBusyId(null);
+  }
+
   async function toggleProduct(product: MenuProduct) {
     setProductBusyId(product.id);
     const result = await sendJson(
@@ -539,6 +566,19 @@ export function MenuClient({ categories }: { categories: MenuCategory[] }) {
                           >
                             Price / status edit
                           </button>
+                          {canVerifyPrice && !variant.priceVerified && variant.pricePaisa !== null && (
+                            <button
+                              type="button"
+                              disabled={verifyBusyId === variant.id}
+                              onClick={() => verifyVariantPrice(variant)}
+                              className="mt-1 block w-full text-xs font-semibold text-emerald-300 hover:text-emerald-200 disabled:opacity-50"
+                            >
+                              {verifyBusyId === variant.id ? "Verify ho raha hai..." : "Verify price"}
+                            </button>
+                          )}
+                          {priceNotice?.variantId === variant.id && (
+                            <p className="mt-1 max-w-[16rem] text-xs text-slate-300">{priceNotice.text}</p>
+                          )}
                         </div>
                       </div>
                       {variantEditor?.variantId === variant.id && (

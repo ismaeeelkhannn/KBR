@@ -52,7 +52,7 @@ async function AdminMenuContent() {
             items aur current prices use honge.
           </p>
         </div>
-        <MenuClient categories={categories} />
+        <MenuClient categories={categories} canVerifyPrice={actor.role.code === "OWNER"} />
       </div>
     </AppShell>
   );
