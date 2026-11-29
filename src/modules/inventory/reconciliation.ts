@@ -1,17 +1,22 @@
 /**
  * Daily stock reconciliation: pure calculations.
  *
- * Expected closing = opening + received - issued - consumed - wastage.
+ * Expected closing = opening + received + adjustment - issued - consumed.
  * Variance = counted - expected. Quantities are integer base units; money is
  * integer paisa. No database access here, so every rule is unit-tested.
+ *
+ * Wastage is NOT part of expected stock. WASTAGE rows are loss records (a
+ * cancelled order's SALE_DEDUCTION copied for reporting). The stock already left
+ * when the SALE_DEDUCTION was written, so subtracting WASTAGE again would show
+ * a false shortage. The report shows wastage as a separate info line instead.
  */
 
 export type ItemDayFlows = {
   openingQty: number;
-  receivedQty: number; // PURCHASE today
-  issuedQty: number; // STORE_ISSUE out today (store -> kitchen)
-  consumedQty: number; // SALE_DEDUCTION today (recipe usage)
-  wastageQty: number; // spoilage/loss recorded today
+  receivedQty: number; // PURCHASE today (stock in)
+  adjustmentQty: number; // ADJUSTMENT today, signed: + found, - lost
+  issuedQty: number; // STORE_ISSUE today, positive number (stock out)
+  consumedQty: number; // SALE_DEDUCTION today, positive number (recipe usage)
 };
 
 export type AlertLimits = {
@@ -26,10 +31,10 @@ export const DEFAULT_ALERT_LIMITS: AlertLimits = { percent: 2, paisa: 50_000 };
 export function expectedClosingQty(flows: ItemDayFlows): number {
   return (
     flows.openingQty +
-    flows.receivedQty -
+    flows.receivedQty +
+    flows.adjustmentQty -
     flows.issuedQty -
-    flows.consumedQty -
-    flows.wastageQty
+    flows.consumedQty
   );
 }
 

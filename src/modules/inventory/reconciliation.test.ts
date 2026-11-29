@@ -12,15 +12,41 @@ import {
 
 describe("expectedClosingQty", () => {
   it("carries yesterday's stock forward and applies today's flows", () => {
+    // 20 + 10 received - 4 issued - 8 consumed = 18
     assert.equal(
-      expectedClosingQty({ openingQty: 20, receivedQty: 10, issuedQty: 4, consumedQty: 8, wastageQty: 1 }),
-      17,
+      expectedClosingQty({
+        openingQty: 20,
+        receivedQty: 10,
+        adjustmentQty: 0,
+        issuedQty: 4,
+        consumedQty: 8,
+      }),
+      18,
+    );
+  });
+
+  it("adds found stock and removes lost stock from adjustments", () => {
+    assert.equal(
+      expectedClosingQty({
+        openingQty: 5,
+        receivedQty: 0,
+        adjustmentQty: -2,
+        issuedQty: 0,
+        consumedQty: 0,
+      }),
+      3,
     );
   });
 
   it("is the opening stock when nothing moved", () => {
     assert.equal(
-      expectedClosingQty({ openingQty: 5, receivedQty: 0, issuedQty: 0, consumedQty: 0, wastageQty: 0 }),
+      expectedClosingQty({
+        openingQty: 5,
+        receivedQty: 0,
+        adjustmentQty: 0,
+        issuedQty: 0,
+        consumedQty: 0,
+      }),
       5,
     );
   });
